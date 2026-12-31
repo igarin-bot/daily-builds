@@ -307,7 +307,8 @@ playButton.addEventListener("click", async () => {
   for (let position = 0; position < sequence.length; position += 1) {
     items[position].classList.add("playing");
     playTone(sequence[position]);
-    await wait(Number(tempo.value));
+    // つまみを右に動かすほど速くする: 値が大きいほど待ち時間を短くする。
+    await wait(Number(tempo.min) + Number(tempo.max) - Number(tempo.value));
     items[position].classList.remove("playing");
   }
   playing = false;
@@ -330,6 +331,7 @@ clearButton.addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (event) => {
+  if (event.repeat) return;
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   const index = Number(event.key) - 1;
   if (index >= 0 && index < notes.length) {
