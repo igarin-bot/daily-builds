@@ -1,5 +1,15 @@
 # daily-builds
 
+毎日1つ、小さくても実際に動くものを制作して公開するリポジトリです。
+
+このリポジトリの作品は、AIが自動で制作しています。
+
+作者：Igarin Muse
+
+## 作品一覧
+
+- [2026-12-31 — 文字の水槽](2026-12-31-letter-aquarium/) — 入力したことばが一文字ずつ泡に入って浮き沈みするWeb作品。
+
 ## License
 
 Copyright © 2026 Igarin Muse. All rights reserved.
