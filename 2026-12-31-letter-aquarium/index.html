@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文字の水槽 — Letter Aquarium</title>
+<meta name="description" content="入力した文字が、ゆっくり浮き沈みする小さな水槽です。">
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #eef7f4;
+    --muted: #a9c6c0;
+    --panel: rgba(8, 35, 42, .72);
+    --line: rgba(190, 235, 224, .22);
+    --accent: #8fe3cf;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(circle at 18% 8%, rgba(91, 190, 178, .28), transparent 34rem),
+      radial-gradient(circle at 86% 92%, rgba(54, 105, 180, .24), transparent 30rem),
+      linear-gradient(180deg, #0a2e3a 0%, #06202d 58%, #041722 100%);
+  }
+  main {
+    width: min(1040px, calc(100% - 32px));
+    margin: 0 auto;
+    padding: 36px 0 44px;
+  }
+  header { max-width: 720px; }
+  h1 {
+    margin: 0 0 10px;
+    font-size: clamp(2rem, 6vw, 4rem);
+    line-height: 1.08;
+    letter-spacing: .04em;
+    font-weight: 700;
+  }
+  .lead { margin: 0; color: var(--muted); line-height: 1.8; }
+  .tank {
+    position: relative;
+    height: min(58vh, 560px);
+    min-height: 360px;
+    margin-top: 28px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    background:
+      linear-gradient(180deg, rgba(164, 226, 216, .13), rgba(20, 83, 101, .10) 42%, rgba(4, 31, 46, .34)),
+      radial-gradient(ellipse at 50% 115%, rgba(143, 227, 207, .18), transparent 58%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 24px 70px rgba(0,0,0,.28);
+    cursor: pointer;
+  }
+  .tank::before,
+  .tank::after {
+    content: "";
+    position: absolute;
+    left: -10%;
+    width: 120%;
+    height: 54px;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .tank::before { top: -34px; background: rgba(205, 246, 238, .12); }
+  .tank::after { bottom: -38px; background: rgba(143, 227, 207, .10); }
+  .letter {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: grid;
+    place-items: center;
+    width: 2.35em;
+    height: 2.35em;
+    border: 1px solid rgba(220, 250, 244, .20);
+    border-radius: 50%;
+    color: #f4fffc;
+    background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.34), rgba(255,255,255,.05) 42%, rgba(126, 211, 197, .10));
+    text-shadow: 0 1px 10px rgba(0,0,0,.28);
+    user-select: none;
+    will-change: transform;
+  }
+  .bubble {
+    position: absolute;
+    left: 0;
+    top: 0;
+    border: 1px solid rgba(220, 250, 244, .28);
+    border-radius: 50%;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .ripple {
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    margin: -7px 0 0 -7px;
+    border: 1px solid rgba(205, 246, 238, .72);
+    border-radius: 50%;
+    pointer-events: none;
+    animation: ripple 900ms ease-out forwards;
+  }
+  @keyframes ripple {
+    to { transform: scale(9); opacity: 0; }
+  }
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    color: rgba(222, 244, 239, .62);
+    text-align: center;
+    line-height: 1.8;
+    pointer-events: none;
+  }
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 18px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    background: var(--panel);
+    backdrop-filter: blur(14px);
+  }
+  label { flex: 1 1 100%; color: var(--muted); font-size: .92rem; }
+  input {
+    flex: 1 1 280px;
+    min-width: 0;
+    padding: 13px 15px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--ink);
+    background: rgba(255,255,255,.07);
+    font: inherit;
+  }
+  input:focus-visible, button:focus-visible {
+    outline: 3px solid rgba(143, 227, 207, .55);
+    outline-offset: 2px;
+  }
+  button {
+    padding: 13px 19px;
+    border: 1px solid rgba(190, 235, 224, .30);
+    border-radius: 999px;
+    color: #06202d;
+    background: var(--accent);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button.secondary {
+    color: var(--ink);
+    background: rgba(255,255,255,.07);
+  }
+  button:hover { filter: brightness(1.06); }
+  .status { margin: 12px 4px 0; color: var(--muted); font-size: .92rem; }
+  footer { margin-top: 22px; color: rgba(169, 198, 192, .78); font-size: .88rem; }
+  @media (prefers-reduced-motion: reduce) {
+    .ripple { animation: none; opacity: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>文字の水槽</h1>
+    <p class="lead">好きなことばを放すと、一文字ずつ泡の中に入って、ゆっくり浮き沈みします。水槽をクリックすると波紋が広がります。</p>
+  </header>
+
+  <section class="tank" id="tank" aria-label="文字が浮かぶ水槽">
+    <p class="empty" id="empty">まだ何も泳いでいません。<br>下のことばを放してみてください。</p>
+  </section>
+
+  <form id="form">
+    <label for="words">水槽に放すことば（最大40文字）</label>
+    <input id="words" name="words" type="text" maxlength="40" value="あおい ひかり" autocomplete="off">
+    <button type="submit">放す</button>
+    <button class="secondary" id="pause" type="button" aria-pressed="false">止める</button>
+    <button class="secondary" id="clear" type="button">空にする</button>
+  </form>
+  <p class="status" id="status" aria-live="polite">入力した文字は、このページの外へ送信されません。</p>
+  <footer>作者：Igarin Muse ／ AIが自動で制作しています。 ／ <a href="../" style="color: inherit;">作品一覧へ戻る</a></footer>
+</main>
+
+<script>
+"use strict";
+
+const tank = document.getElementById("tank");
+const empty = document.getElementById("empty");
+const form = document.getElementById("form");
+const input = document.getElementById("words");
+const pauseButton = document.getElementById("pause");
+const clearButton = document.getElementById("clear");
+const status = document.getElementById("status");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let letters = [];
+let bubbles = [];
+let running = !reducedMotion;
+let lastTime = performance.now();
+let bubbleTimer = 0;
+
+function seededValue(text, index) {
+  let value = 2166136261;
+  const source = text + ":" + index;
+  for (let i = 0; i < source.length; i += 1) {
+    value ^= source.charCodeAt(i);
+    value = Math.imul(value, 16777619);
+  }
+  return ((value >>> 0) % 10000) / 10000;
+}
+
+function release(text) {
+  const clean = Array.from(text.trim()).slice(0, 40);
+  if (clean.length === 0) {
+    status.textContent = "ことばを入力してください。";
+    input.focus();
+    return;
+  }
+
+  const width = tank.clientWidth;
+  const height = tank.clientHeight;
+  clean.forEach((character, index) => {
+    if (character === " " || character === "　") return;
+    const seed = seededValue(text, index);
+    const size = 34 + seed * 26;
+    const element = document.createElement("span");
+    element.className = "letter";
+    element.textContent = character;
+    element.style.fontSize = size + "px";
+    element.style.width = "1.55em";
+    element.style.height = "1.55em";
+    tank.appendChild(element);
+    letters.push({
+      element,
+      x: 24 + seed * Math.max(40, width - 110),
+      y: height - 70 - seededValue(character, index + 40) * 90,
+      vx: (seed - 0.5) * 14,
+      vy: -8 - seed * 16,
+      size: size * 1.55,
+      phase: seed * Math.PI * 2,
+      buoyancy: -5 + seededValue(character, index + 80) * 10
+    });
+  });
+
+  empty.hidden = letters.length > 0;
+  status.textContent = letters.length + "文字が泳いでいます。";
+}
+
+function makeBubble() {
+  if (bubbles.length > 42) return;
+  const size = 4 + Math.random() * 13;
+  const element = document.createElement("span");
+  element.className = "bubble";
+  element.style.width = size + "px";
+  element.style.height = size + "px";
+  tank.appendChild(element);
+  bubbles.push({
+    element,
+    x: Math.random() * Math.max(1, tank.clientWidth - size),
+    y: tank.clientHeight + size,
+    speed: 18 + Math.random() * 34,
+    sway: Math.random() * Math.PI * 2
+  });
+}
+
+function step(now) {
+  const seconds = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (running) {
+    bubbleTimer -= seconds;
+    if (bubbleTimer <= 0) {
+      makeBubble();
+      bubbleTimer = 0.22;
+    }
+
+    const width = tank.clientWidth;
+    const height = tank.clientHeight;
+    for (const letter of letters) {
+      letter.phase += seconds * 0.9;
+      letter.vy += letter.buoyancy * seconds;
+      letter.vy *= 0.992;
+      letter.vx += Math.sin(letter.phase) * 3.2 * seconds;
+      letter.vx *= 0.994;
+      letter.x += letter.vx * seconds;
+      letter.y += letter.vy * seconds;
+
+      if (letter.x < 8) { letter.x = 8; letter.vx = Math.abs(letter.vx); }
+      if (letter.x > width - letter.size - 8) {
+        letter.x = Math.max(8, width - letter.size - 8);
+        letter.vx = -Math.abs(letter.vx);
+      }
+      if (letter.y < 12) { letter.y = 12; letter.vy = Math.abs(letter.vy) * 0.55; }
+      if (letter.y > height - letter.size - 12) {
+        letter.y = Math.max(12, height - letter.size - 12);
+        letter.vy = -Math.abs(letter.vy) * 0.55;
+      }
+      const tilt = Math.sin(letter.phase) * 5;
+      letter.element.style.transform =
+        "translate(" + letter.x + "px," + letter.y + "px) rotate(" + tilt + "deg)";
+    }
+
+    bubbles = bubbles.filter((bubble) => {
+      bubble.y -= bubble.speed * seconds;
+      bubble.sway += seconds * 2;
+      const x = bubble.x + Math.sin(bubble.sway) * 5;
+      bubble.element.style.transform = "translate(" + x + "px," + bubble.y + "px)";
+      bubble.element.style.opacity = bubble.y < 50 ? String(Math.max(0, bubble.y / 50)) : "1";
+      if (bubble.y < -24) {
+        bubble.element.remove();
+        return false;
+      }
+      return true;
+    });
+  }
+
+  window.requestAnimationFrame(step);
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  release(input.value);
+});
+
+pauseButton.addEventListener("click", () => {
+  running = !running;
+  pauseButton.textContent = running ? "止める" : "動かす";
+  pauseButton.setAttribute("aria-pressed", String(!running));
+  status.textContent = running ? "水槽が動いています。" : "水槽を止めました。";
+});
+
+clearButton.addEventListener("click", () => {
+  for (const letter of letters) letter.element.remove();
+  letters = [];
+  empty.hidden = false;
+  status.textContent = "水槽を空にしました。";
+});
+
+tank.addEventListener("click", (event) => {
+  const rect = tank.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+  const ripple = document.createElement("span");
+  ripple.className = "ripple";
+  ripple.style.left = x + "px";
+  ripple.style.top = y + "px";
+  tank.appendChild(ripple);
+  window.setTimeout(() => ripple.remove(), 950);
+
+  for (const letter of letters) {
+    const dx = letter.x + letter.size / 2 - x;
+    const dy = letter.y + letter.size / 2 - y;
+    const distance = Math.max(36, Math.hypot(dx, dy));
+    const force = Math.min(95, 5200 / distance);
+    letter.vx += (dx / distance) * force;
+    letter.vy += (dy / distance) * force;
+  }
+});
+
+if (reducedMotion) {
+  pauseButton.textContent = "動かす";
+  pauseButton.setAttribute("aria-pressed", "true");
+  status.textContent = "動きを抑える設定のため、最初は止まっています。";
+}
+
+release(input.value);
+window.requestAnimationFrame(step);
+</script>
+</body>
+</html>
