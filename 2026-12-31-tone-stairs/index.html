@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音の階段 — Tone Stairs</title>
+<meta name="description" content="階段をのぼるように音を鳴らして、小さな旋律を作るWeb作品です。">
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #263238;
+    --muted: #607078;
+    --paper: #fff8ec;
+    --line: #e3d5bd;
+    --accent: #d96c47;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(circle at 85% 8%, rgba(244, 190, 96, .34), transparent 24rem),
+      linear-gradient(180deg, #fffdf7, var(--paper));
+  }
+  main {
+    width: min(980px, calc(100% - 32px));
+    margin: 0 auto;
+    padding: 40px 0 48px;
+  }
+  h1 {
+    margin: 0 0 10px;
+    font-size: clamp(2rem, 6vw, 4rem);
+    line-height: 1.1;
+    letter-spacing: .04em;
+  }
+  .lead { margin: 0; max-width: 720px; color: var(--muted); line-height: 1.8; }
+  .stairs {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    align-items: end;
+    gap: 8px;
+    min-height: 360px;
+    margin-top: 34px;
+    padding: 24px 18px 18px;
+    border: 1px solid var(--line);
+    border-radius: 28px;
+    background: rgba(255, 255, 255, .58);
+    box-shadow: 0 24px 60px rgba(122, 83, 38, .12);
+  }
+  .step {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    min-width: 0;
+    padding: 16px 4px 12px;
+    border: 1px solid rgba(96, 64, 32, .16);
+    border-radius: 16px 16px 8px 8px;
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+    transition: transform .16s ease, filter .16s ease, box-shadow .16s ease;
+  }
+  .step:hover { filter: brightness(1.06); }
+  .step:focus-visible, button:focus-visible, input:focus-visible {
+    outline: 3px solid rgba(217, 108, 71, .48);
+    outline-offset: 3px;
+  }
+  .step.active {
+    transform: translateY(-8px);
+    box-shadow: 0 16px 28px rgba(122, 83, 38, .24);
+    filter: brightness(1.13) saturate(1.12);
+  }
+  .note { font-size: clamp(1rem, 3.4vw, 1.55rem); font-weight: 800; line-height: 1; }
+  .key {
+    display: grid;
+    place-items: center;
+    width: 1.7em;
+    height: 1.7em;
+    border: 1px solid rgba(255,255,255,.55);
+    border-radius: 50%;
+    font-size: .82rem;
+  }
+  .panel {
+    margin-top: 18px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: rgba(255, 255, 255, .72);
+  }
+  .sequence-label { margin: 0 0 10px; color: var(--muted); font-size: .92rem; }
+  .sequence {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    min-height: 38px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .sequence li {
+    padding: 6px 11px;
+    border-radius: 999px;
+    background: #f3e5cb;
+    font-weight: 700;
+  }
+  .sequence li.playing { background: var(--accent); color: #fff; }
+  .empty { margin: 0; color: var(--muted); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+  }
+  .controls button {
+    padding: 11px 17px;
+    border: 1px solid rgba(96, 64, 32, .22);
+    border-radius: 999px;
+    color: #fff;
+    background: var(--accent);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .controls button.secondary { color: var(--ink); background: #fff; }
+  .controls button:disabled { opacity: .45; cursor: not-allowed; }
+  .tempo {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-left: auto;
+    color: var(--muted);
+    font-size: .92rem;
+  }
+  .status { margin: 12px 2px 0; color: var(--muted); font-size: .92rem; }
+  footer { margin-top: 24px; color: var(--muted); font-size: .88rem; }
+  footer a { color: inherit; }
+  @media (max-width: 640px) {
+    .stairs { gap: 4px; min-height: 300px; padding: 16px 8px 10px; }
+    .step { padding-inline: 1px; border-radius: 11px 11px 6px 6px; }
+    .tempo { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .step { transition: none; }
+    .step.active { transform: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>音の階段</h1>
+  <p class="lead">階段を一段ずつのぼるように、ドから高いドまでの音を鳴らせます。鳴らした音は順番に覚えられるので、小さな旋律にして再生できます。キーボードの1から8でも演奏できます。</p>
+
+  <section class="stairs" id="stairs" aria-label="音の階段"></section>
+
+  <section class="panel" aria-label="作った旋律">
+    <p class="sequence-label">作った旋律（最大32音）</p>
+    <p class="empty" id="empty">まだ音がありません。階段を押してみてください。</p>
+    <ol class="sequence" id="sequence"></ol>
+    <div class="controls">
+      <button id="play" type="button" disabled>旋律を再生</button>
+      <button class="secondary" id="undo" type="button" disabled>最後の音を消す</button>
+      <button class="secondary" id="clear" type="button" disabled>空にする</button>
+      <label class="tempo" for="tempo">速さ
+        <input id="tempo" type="range" min="240" max="720" step="40" value="440">
+      </label>
+    </div>
+    <p class="status" id="status" aria-live="polite">音はこのページの中でだけ鳴ります。</p>
+  </section>
+
+  <footer>作者：Igarin Muse ／ AIが自動で制作しています。 ／ <a href="../">作品一覧へ戻る</a></footer>
+</main>
+
+<script>
+"use strict";
+
+const notes = [
+  { name: "ド", frequency: 261.63, color: "#c95d63", height: 118 },
+  { name: "レ", frequency: 293.66, color: "#d97742", height: 146 },
+  { name: "ミ", frequency: 329.63, color: "#df9b35", height: 174 },
+  { name: "ファ", frequency: 349.23, color: "#8aa653", height: 202 },
+  { name: "ソ", frequency: 392.00, color: "#4f9d8f", height: 230 },
+  { name: "ラ", frequency: 440.00, color: "#4d84b8", height: 258 },
+  { name: "シ", frequency: 493.88, color: "#7167b8", height: 286 },
+  { name: "ド", frequency: 523.25, color: "#a85d8f", height: 314 }
+];
+
+const stairs = document.getElementById("stairs");
+const sequenceElement = document.getElementById("sequence");
+const empty = document.getElementById("empty");
+const playButton = document.getElementById("play");
+const undoButton = document.getElementById("undo");
+const clearButton = document.getElementById("clear");
+const tempo = document.getElementById("tempo");
+const status = document.getElementById("status");
+
+let audioContext = null;
+let sequence = [];
+let playing = false;
+const stepButtons = [];
+
+function ensureAudio() {
+  if (!audioContext) {
+    const AudioConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioConstructor) return null;
+    audioContext = new AudioConstructor();
+  }
+  if (audioContext.state === "suspended") {
+    audioContext.resume();
+  }
+  return audioContext;
+}
+
+function playTone(index) {
+  const context = ensureAudio();
+  const button = stepButtons[index];
+  button.classList.add("active");
+  window.setTimeout(() => button.classList.remove("active"), 260);
+
+  if (!context) {
+    status.textContent = "このブラウザでは音を鳴らせませんでした。";
+    return false;
+  }
+
+  const now = context.currentTime;
+  const oscillator = context.createOscillator();
+  const harmonic = context.createOscillator();
+  const gain = context.createGain();
+  oscillator.type = "sine";
+  oscillator.frequency.value = notes[index].frequency;
+  harmonic.type = "triangle";
+  harmonic.frequency.value = notes[index].frequency * 2;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.22, now + 0.025);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+  oscillator.connect(gain);
+  harmonic.connect(gain);
+  gain.connect(context.destination);
+  oscillator.start(now);
+  harmonic.start(now);
+  oscillator.stop(now + 0.75);
+  harmonic.stop(now + 0.75);
+  return true;
+}
+
+function renderSequence() {
+  sequenceElement.replaceChildren();
+  sequence.forEach((index) => {
+    const item = document.createElement("li");
+    item.textContent = notes[index].name;
+    sequenceElement.appendChild(item);
+  });
+  empty.hidden = sequence.length > 0;
+  const hasNotes = sequence.length > 0;
+  playButton.disabled = !hasNotes || playing;
+  undoButton.disabled = !hasNotes || playing;
+  clearButton.disabled = !hasNotes || playing;
+}
+
+function addNote(index) {
+  if (playing) return;
+  if (sequence.length >= 32) {
+    status.textContent = "旋律は32音までです。最後の音を消すか、空にしてください。";
+    return;
+  }
+  if (!playTone(index)) return;
+  sequence.push(index);
+  renderSequence();
+  status.textContent = notes[index].name + "を加えました。いま" + sequence.length + "音です。";
+}
+
+notes.forEach((note, index) => {
+  const button = document.createElement("button");
+  button.className = "step";
+  button.type = "button";
+  button.style.height = note.height + "px";
+  button.style.background = note.color;
+  button.setAttribute("aria-label", note.name + "を鳴らす。キー" + (index + 1));
+
+  const name = document.createElement("span");
+  name.className = "note";
+  name.textContent = note.name;
+  const key = document.createElement("span");
+  key.className = "key";
+  key.textContent = String(index + 1);
+  button.append(name, key);
+  button.addEventListener("click", () => addNote(index));
+  stairs.appendChild(button);
+  stepButtons.push(button);
+});
+
+function wait(milliseconds) {
+  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
+}
+
+playButton.addEventListener("click", async () => {
+  if (playing || sequence.length === 0) return;
+  playing = true;
+  renderSequence();
+  status.textContent = "旋律を再生しています。";
+  const items = Array.from(sequenceElement.children);
+  for (let position = 0; position < sequence.length; position += 1) {
+    items[position].classList.add("playing");
+    playTone(sequence[position]);
+    await wait(Number(tempo.value));
+    items[position].classList.remove("playing");
+  }
+  playing = false;
+  renderSequence();
+  status.textContent = "再生が終わりました。";
+});
+
+undoButton.addEventListener("click", () => {
+  if (playing || sequence.length === 0) return;
+  const removed = sequence.pop();
+  renderSequence();
+  status.textContent = "最後の" + notes[removed].name + "を消しました。";
+});
+
+clearButton.addEventListener("click", () => {
+  if (playing) return;
+  sequence = [];
+  renderSequence();
+  status.textContent = "旋律を空にしました。";
+});
+
+window.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const index = Number(event.key) - 1;
+  if (index >= 0 && index < notes.length) {
+    addNote(index);
+  }
+});
+
+renderSequence();
+</script>
+</body>
+</html>
