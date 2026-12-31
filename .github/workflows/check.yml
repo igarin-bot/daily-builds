@@ -1,0 +1,127 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check repository
+        shell: python3 -I {0}
+        run: |
+          import re, subprocess, sys
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import unquote, urlsplit
+
+          ALLOWED_EMAILS = {
+              "375831564+igarin-bot@users.noreply.github.com",
+              "noreply@github.com",
+          }
+          SECRETS = re.compile(
+              r"github_pat_\w{20,}|gh[pousr]_\w{30,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}"
+              r"|\bsk-[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+          )
+          EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}")
+          WORK = re.compile(r"\d{4}-\d{2}-\d{2}-[^/]+")
+
+          errors = []
+
+          def git(*args):
+              return subprocess.run(["git", "-c", "core.quotePath=false", *args],
+                                    check=True, capture_output=True, text=True).stdout
+
+          def read(path):
+              p = Path(path)
+              return p.read_text("utf-8", "replace") if p.is_file() else ""
+
+          files = [f for f in git("ls-files", "-z").split("\0") if f]
+
+          # 1. Secrets and email addresses (never print the matched value)
+          for f in files:
+              p = Path(f)
+              if p.is_symlink():
+                  errors.append(f"{f}: symbolic links are not allowed")
+                  continue
+              data = p.read_bytes()
+              if b"\0" in data[:8192]:
+                  continue
+              for n, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+                  if SECRETS.search(line):
+                      errors.append(f"{f}:{n}: possible secret")
+                  for m in EMAIL.findall(line):
+                      if m not in ALLOWED_EMAILS and not re.search(r"@example\.(com|org|net)$", m):
+                          errors.append(f"{f}:{n}: unexpected email address")
+
+          # 2. Commit identities
+          for row in git("log", "--format=%h %ae %ce").splitlines():
+              sha, *emails = row.split(" ")
+              if any(e not in ALLOWED_EMAILS for e in emails):
+                  errors.append(f"commit {sha}: unexpected author or committer email")
+
+          # 3. Every work is present, documented and listed
+          def works(paths):
+              return {p.split("/")[0] for p in paths if "/" in p and WORK.fullmatch(p.split("/")[0])}
+
+          current = works(files)
+          past = works(git("log", "--format=", "--name-only", "-z").replace("\n", "").split("\0"))
+          for w in sorted(past - current):
+              errors.append(f"{w}: an earlier work was deleted or renamed")
+          for w in sorted(current):
+              if f"{w}/README.md" not in files:
+                  errors.append(f"{w}: README.md is missing")
+              if w not in read("README.md"):
+                  errors.append(f"{w}: not listed in README.md")
+              if w not in read("index.html"):
+                  errors.append(f"{w}: not linked from index.html")
+
+          # 4. Licence
+          if "All rights reserved" not in read("README.md"):
+              errors.append("README.md: licence notice is missing")
+          for f in files:
+              if re.fullmatch(r"(LICEN[CS]E|COPYING)(\..*)?", f, re.I):
+                  errors.append(f"{f}: a licence file was added at the root")
+
+          # 5. Local links in HTML
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.found = []
+              def handle_starttag(self, tag, attrs):
+                  self.found += [v for k, v in attrs if k in ("href", "src") and v]
+
+          root = Path.cwd().resolve()
+          for f in files:
+              if not f.endswith(".html"):
+                  continue
+              parser = Links()
+              parser.feed(read(f))
+              for link in parser.found:
+                  u = urlsplit(link.strip())
+                  if u.scheme or u.netloc or not u.path:
+                      continue
+                  if u.path.startswith("/"):
+                      errors.append(f"{f}: use a relative link instead of {u.path}")
+                      continue
+                  target = (Path(f).parent / unquote(u.path)).resolve()
+                  if target.is_dir():
+                      target = target / "index.html"
+                  if not target.is_relative_to(root) or not target.is_file():
+                      errors.append(f"{f}: broken link {u.path}")
+
+          for e in errors:
+              text = e.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error::{text}")
+          print(f"{len(current)} works, {len(files)} files, {len(errors)} problems")
+          sys.exit(1 if errors else 0)
