@@ -10,7 +10,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import date, timedelta
+from datetime import date
 
 WEEKDAYS_JA = ["月", "火", "水", "木", "金", "土", "日"]  # Monday .. Sunday
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -38,13 +38,14 @@ def compute_span(start, end):
     full_weeks, remainder = divmod(inclusive, 7)
     weekdays = full_weeks * 5
     weekend_days = full_weeks * 2
-    cursor = low + timedelta(days=full_weeks * 7)
-    for _ in range(remainder):
-        if cursor.weekday() < 5:
+    # 残りの日は曜日の計算だけで見る。日付そのものを進めると、
+    # 終了日が 9999-12-31 のときに範囲を超えてしまうため。
+    first_weekday = low.weekday()
+    for offset in range(remainder):
+        if (first_weekday + full_weeks * 7 + offset) % 7 < 5:
             weekdays += 1
         else:
             weekend_days += 1
-        cursor += timedelta(days=1)
 
     return {
         "start": start.isoformat(),

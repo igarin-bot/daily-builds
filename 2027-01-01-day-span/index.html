@@ -104,6 +104,7 @@ function parseDate(text) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
   if (!match) return null;
   const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (year < 1) return null; // CLI と同じく 0000 年は受け付けない
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day); // Date.UTC は 0〜99 年を 1900 年代にずらすため使わない
   date.setUTCHours(0, 0, 0, 0);
