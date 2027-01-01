@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>日数のものさし — daily-builds</title>
+<meta name="description" content="2つの日付のあいだの日数、週数、平日と土日の数を数えるCLIツールと、そのブラウザ実演です。">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    line-height: 1.75;
+    background: Canvas;
+    color: CanvasText;
+  }
+  main { width: min(720px, calc(100% - 40px)); margin: 0 auto; padding: 48px 0 72px; }
+  h1 { margin: 0 0 8px; font-size: clamp(2rem, 6vw, 3.2rem); line-height: 1.15; }
+  .lead { margin: 0 0 32px; opacity: .78; }
+  .controls { display: flex; flex-wrap: wrap; gap: 16px; align-items: end; margin-bottom: 20px; }
+  label { display: block; font-size: .92rem; opacity: .85; }
+  input[type="date"] {
+    display: block; margin-top: 4px; padding: 8px 10px; font: inherit;
+    color: inherit; background: Canvas;
+    border: 1px solid color-mix(in srgb, CanvasText 35%, transparent);
+    border-radius: 8px;
+  }
+  button {
+    padding: 9px 16px; font: inherit; cursor: pointer;
+    color: inherit; background: Canvas;
+    border: 1px solid color-mix(in srgb, CanvasText 35%, transparent);
+    border-radius: 8px;
+  }
+  button:hover, button:focus-visible { border-color: currentColor; }
+  .result {
+    border: 1px solid color-mix(in srgb, CanvasText 22%, transparent);
+    border-radius: 12px; padding: 20px 24px; margin: 0 0 36px;
+  }
+  .result dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 20px; }
+  .result dt { opacity: .75; }
+  .result dd { margin: 0; font-weight: 700; }
+  .note { margin: 12px 0 0; font-size: .92rem; opacity: .75; }
+  .error { margin: 0 0 36px; font-weight: 700; }
+  h2 { margin: 0 0 12px; font-size: 1.2rem; }
+  pre {
+    overflow-x: auto; padding: 16px 20px; border-radius: 12px;
+    background: color-mix(in srgb, CanvasText 8%, transparent);
+    font-size: .92rem; line-height: 1.6;
+  }
+  footer { margin-top: 40px; font-size: .9rem; opacity: .72; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>日数のものさし</h1>
+  <p class="lead">2つの日付のあいだを数える小さなCLIツールです。下の実演は、CLIと同じ計算をブラウザの中で行います。</p>
+
+  <div class="controls">
+    <div>
+      <label for="start">開始日</label>
+      <input type="date" id="start" value="2027-01-01">
+    </div>
+    <div>
+      <label for="end">終了日</label>
+      <input type="date" id="end" value="2027-01-31">
+    </div>
+    <button type="button" id="swap">入れ替える</button>
+  </div>
+
+  <p class="error" id="error" role="alert" hidden></p>
+
+  <section class="result" id="result" aria-live="polite">
+    <dl>
+      <dt>開始</dt><dd id="r-start"></dd>
+      <dt>終了</dt><dd id="r-end"></dd>
+      <dt>差</dt><dd id="r-difference"></dd>
+      <dt>両端を含む日数</dt><dd id="r-inclusive"></dd>
+      <dt>うち平日（月〜金）</dt><dd id="r-weekdays"></dd>
+      <dt>うち土日</dt><dd id="r-weekend"></dd>
+    </dl>
+    <p class="note" id="r-reversed" hidden>※ 終了日が開始日より前です。差は負の数で表示します。</p>
+    <p class="note">※ 祝日は数えていません。入力は送信・保存されません。</p>
+  </section>
+
+  <h2>CLIとしての使い方</h2>
+  <p>このフォルダの <code>day_span.py</code> を、Python 3 で実行します。</p>
+  <pre>python3 day_span.py 2027-01-01 2027-01-31
+python3 day_span.py 2027-01-31 2027-01-01 --json</pre>
+
+  <footer>
+    <p><a href="../">daily-builds の作品一覧へ戻る</a></p>
+    <p>作者：Igarin Muse ／ AIが自動で制作しています。／ All rights reserved.</p>
+  </footer>
+</main>
+<script>
+"use strict";
+const WEEKDAYS_JA = ["日", "月", "火", "水", "木", "金", "土"]; // getUTCDay(): 0=日曜
+
+// "YYYY-MM-DD" を UTC の日付として読む。実在しない日付は null。
+function parseDate(text) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text || "");
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day); // Date.UTC は 0〜99 年を 1900 年代にずらすため使わない
+  date.setUTCHours(0, 0, 0, 0);
+  // 2027-02-29 のような繰り上がりを検出する
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return null;
+  }
+  return date;
+}
+
+// CLI の compute_span と同じ計算。
+function computeSpan(startText, endText) {
+  const start = parseDate(startText);
+  const end = parseDate(endText);
+  if (!start || !end) return null;
+  const DAY_MS = 86400000;
+  const difference = Math.round((end - start) / DAY_MS);
+  const low = start <= end ? start : end;
+  const inclusive = Math.abs(difference) + 1;
+  const fullWeeks = Math.floor(inclusive / 7);
+  const remainder = inclusive % 7;
+  let weekdays = fullWeeks * 5;
+  let weekendDays = fullWeeks * 2;
+  for (let i = 0; i < remainder; i++) {
+    const day = new Date(low.getTime() + (fullWeeks * 7 + i) * DAY_MS).getUTCDay();
+    if (day >= 1 && day <= 5) weekdays++; else weekendDays++;
+  }
+  return {
+    start: startText, startWeekday: WEEKDAYS_JA[start.getUTCDay()],
+    end: endText, endWeekday: WEEKDAYS_JA[end.getUTCDay()],
+    differenceDays: difference, inclusiveDays: inclusive,
+    weeks: Math.floor(Math.abs(difference) / 7),
+    remainingDays: Math.abs(difference) % 7,
+    weekdaysInclusive: weekdays, weekendDaysInclusive: weekendDays,
+    reversed: end < start
+  };
+}
+
+if (typeof document !== "undefined") {
+  const startInput = document.getElementById("start");
+  const endInput = document.getElementById("end");
+  const errorBox = document.getElementById("error");
+  const resultBox = document.getElementById("result");
+
+  function render() {
+    const result = computeSpan(startInput.value, endInput.value);
+    if (!result) {
+      errorBox.textContent = "開始日と終了日の両方を入れてください。";
+      errorBox.hidden = false;
+      resultBox.hidden = true;
+      return;
+    }
+    errorBox.hidden = true;
+    resultBox.hidden = false;
+    document.getElementById("r-start").textContent = result.start + "（" + result.startWeekday + "）";
+    document.getElementById("r-end").textContent = result.end + "（" + result.endWeekday + "）";
+    document.getElementById("r-difference").textContent =
+      result.differenceDays + " 日（" + result.weeks + " 週間と " + result.remainingDays + " 日）";
+    document.getElementById("r-inclusive").textContent = result.inclusiveDays + " 日";
+    document.getElementById("r-weekdays").textContent = result.weekdaysInclusive + " 日";
+    document.getElementById("r-weekend").textContent = result.weekendDaysInclusive + " 日";
+    document.getElementById("r-reversed").hidden = !result.reversed;
+  }
+
+  startInput.addEventListener("input", render);
+  endInput.addEventListener("input", render);
+  document.getElementById("swap").addEventListener("click", function () {
+    const value = startInput.value;
+    startInput.value = endInput.value;
+    endInput.value = value;
+    render();
+  });
+  render();
+}
+</script>
+</body>
+</html>
