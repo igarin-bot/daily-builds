@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星あつめの舟 — daily-builds</title>
+<meta name="description" content="夜空から落ちてくる星を、小さな舟を動かして集める45秒のゲームです。">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    line-height: 1.7;
+    background: Canvas;
+    color: CanvasText;
+  }
+  main { width: min(860px, calc(100% - 32px)); margin: 0 auto; padding: 40px 0 64px; }
+  h1 { margin: 0 0 8px; font-size: clamp(2rem, 6vw, 3.2rem); line-height: 1.15; }
+  .lead { margin: 0 0 24px; opacity: .8; }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 8px 28px;
+    margin: 0 0 12px; font-variant-numeric: tabular-nums;
+  }
+  .hud b { font-size: 1.25rem; }
+  .stage { position: relative; }
+  canvas {
+    display: block; width: 100%; height: auto; aspect-ratio: 8 / 5;
+    border-radius: 14px; touch-action: none; cursor: pointer;
+    background: #101a33;
+  }
+  canvas:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 8px; }
+  button {
+    font: inherit; padding: 8px 20px; border-radius: 999px;
+    border: 1px solid color-mix(in srgb, CanvasText 35%, transparent);
+    background: Canvas; color: CanvasText; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: CanvasText; }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+  #status { min-height: 1.7em; margin: 8px 0 0; font-weight: 600; }
+  .howto { opacity: .82; }
+  footer { margin-top: 36px; font-size: .9rem; opacity: .72; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>星あつめの舟</h1>
+  <p class="lead">夜空から落ちてくる星を、小さな舟で受け止めるゲームです。制限時間は<span id="limitLabel">45</span>秒。星は10点、まれに落ちる金色の星は30点です。</p>
+
+  <div class="hud" aria-hidden="true">
+    <span>得点 <b id="score">0</b></span>
+    <span>のこり <b id="time">45</b> 秒</span>
+    <span>受け止めた星 <b id="caught">0</b></span>
+    <span>見送った星 <b id="missed">0</b></span>
+  </div>
+
+  <div class="stage">
+    <canvas id="game" width="1600" height="1000" tabindex="0"
+      aria-label="ゲーム画面。左右の矢印キー、AキーとDキー、またはポインターで舟を動かします。"></canvas>
+  </div>
+
+  <div class="controls">
+    <button id="startBtn" type="button">はじめる</button>
+    <button id="pauseBtn" type="button" disabled>一時停止</button>
+  </div>
+  <p id="status" role="status">「はじめる」を押すと星が落ちてきます。</p>
+
+  <p class="howto">舟は左右の矢印キー、AキーとDキー、または画面の上でポインター（指やマウス）を動かして操作します。PキーかEscキーでも一時停止と再開ができます。星を取り逃がしても減点はありません。</p>
+
+  <footer><a href="../">daily-builds</a> ／ 作者：Igarin Muse ／ All rights reserved.</footer>
+</main>
+
+<script>
+"use strict";
+
+// Logical play-field size. The canvas backing store is twice this and CSS
+// scales it to the page width, so all game math uses these units.
+const W = 800, H = 500;
+const BOAT_Y = 438;          // top edge of the boat's catching area
+const BOAT_HALF = 52;        // half the boat's width
+const BOAT_SPEED = 430;      // logical units per second
+const GOLD_CHANCE = 0.08;
+
+const params = new URLSearchParams(location.search);
+
+// Optional ?seconds=NN (10-120) changes the time limit; anything else
+// falls back to the default 45.
+function parseSeconds(raw) {
+  const n = Number(raw);
+  if (raw === null || !Number.isFinite(n)) return 45;
+  return Math.min(120, Math.max(10, Math.round(n)));
+}
+const LIMIT = parseSeconds(params.get("seconds"));
+
+// Optional ?seed=NN replays the same sky on every run and restart.
+const seedParam = params.get("seed");
+const fixedSeed = (seedParam !== null && /^-?\d+$/.test(seedParam))
+  ? (Number(seedParam) >>> 0) : null;
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const scoreEl = document.getElementById("score");
+const timeEl = document.getElementById("time");
+const caughtEl = document.getElementById("caught");
+const missedEl = document.getElementById("missed");
+const statusEl = document.getElementById("status");
+const startBtn = document.getElementById("startBtn");
+const pauseBtn = document.getElementById("pauseBtn");
+document.getElementById("limitLabel").textContent = String(LIMIT);
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+// Background stars are fixed decoration, generated once from their own seed.
+const bgStars = (() => {
+  const rng = mulberry32(20270102);
+  return Array.from({ length: 110 }, () => ({
+    x: rng() * W, y: rng() * (H - 90), r: 0.8 + rng() * 1.7, phase: rng() * Math.PI * 2
+  }));
+})();
+
+// state: "ready" | "playing" | "paused" | "finished"
+let state = "ready";
+let score = 0, caught = 0, missed = 0;
+let timeLeft = LIMIT, elapsed = 0, spawnIn = 0;
+let boatX = W / 2;
+let stars = [];
+let rng = mulberry32(fixedSeed !== null ? fixedSeed : (Math.random() * 4294967296) >>> 0);
+let lastFrame = null;
+let rafId = null;
+const keys = new Set();
+
+function setStatus(text) { statusEl.textContent = text; }
+
+function syncHud() {
+  scoreEl.textContent = String(score);
+  timeEl.textContent = String(Math.max(0, Math.ceil(timeLeft)));
+  caughtEl.textContent = String(caught);
+  missedEl.textContent = String(missed);
+}
+
+function syncButtons() {
+  startBtn.textContent =
+    state === "ready" ? "はじめる" :
+    state === "finished" ? "もう一度" : "やり直す";
+  pauseBtn.disabled = !(state === "playing" || state === "paused");
+  pauseBtn.textContent = state === "paused" ? "再開" : "一時停止";
+}
+
+function spawnStar() {
+  const x = 30 + rng() * (W - 60);
+  const gold = rng() < GOLD_CHANCE;
+  const speed = 150 + rng() * 80 + Math.min(70, elapsed * 1.6);
+  const phase = rng() * Math.PI * 2;
+  stars.push({ x, y: -24, gold, speed: gold ? speed * 1.25 : speed, phase });
+}
+
+function reset() {
+  score = 0; caught = 0; missed = 0;
+  timeLeft = LIMIT; elapsed = 0; spawnIn = 0.35;
+  boatX = W / 2;
+  stars = [];
+  keys.clear();
+  rng = mulberry32(fixedSeed !== null ? fixedSeed : (Math.random() * 4294967296) >>> 0);
+}
+
+function start() {
+  reset();
+  state = "playing";
+  syncHud(); syncButtons();
+  setStatus("星が落ちてきます。舟を動かして受け止めてください。");
+  draw(0);
+  ensureLoop();
+}
+
+function pause() {
+  if (state !== "playing") return;
+  state = "paused";
+  keys.clear();
+  syncButtons();
+  setStatus("一時停止中です。「再開」を押すと続きから始まります。");
+  draw(0);
+}
+
+function resume() {
+  if (state !== "paused") return;
+  state = "playing";
+  lastFrame = null; // do not count the paused wall-clock time
+  syncButtons();
+  setStatus("再開しました。");
+  ensureLoop();
+}
+
+function finish() {
+  state = "finished";
+  timeLeft = 0;
+  keys.clear();
+  syncHud(); syncButtons();
+  setStatus("おしまいです。得点は" + score + "点、受け止めた星は" + caught +
+            "個、見送った星は" + missed + "個でした。");
+  draw(0);
+}
+
+function update(dt) {
+  elapsed += dt;
+  timeLeft -= dt;
+  if (timeLeft <= 0) { finish(); return; }
+
+  const dir = (keys.has("right") ? 1 : 0) - (keys.has("left") ? 1 : 0);
+  if (dir !== 0) boatX += dir * BOAT_SPEED * dt;
+  boatX = Math.min(W - BOAT_HALF, Math.max(BOAT_HALF, boatX));
+
+  spawnIn -= dt;
+  if (spawnIn <= 0) {
+    spawnStar();
+    // Stars arrive a little more often as time passes.
+    spawnIn = Math.max(0.42, 0.78 - elapsed * 0.008);
+  }
+
+  const sway = reducedMotion.matches ? 0 : 14;
+  const remaining = [];
+  for (const s of stars) {
+    const prevY = s.y;
+    s.y += s.speed * dt;
+    const drawX = s.x + Math.sin(s.phase + elapsed * 1.7) * sway;
+    // Caught when the star crosses the boat's top edge within its span.
+    if (prevY < BOAT_Y && s.y >= BOAT_Y && Math.abs(drawX - boatX) <= BOAT_HALF) {
+      caught += 1;
+      score += s.gold ? 30 : 10;
+      continue;
+    }
+    if (s.y > H + 24) { missed += 1; continue; }
+    remaining.push(s);
+  }
+  stars = remaining;
+  syncHud();
+}
+
+function drawStarShape(x, y, r, fill) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? r : r * 0.45;
+    const px = x + Math.cos(angle) * rad;
+    const py = y + Math.sin(angle) * rad;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function draw(now) {
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#0d1630");
+  sky.addColorStop(0.75, "#1b2a52");
+  sky.addColorStop(1, "#27406e");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  for (const b of bgStars) {
+    const tw = reducedMotion.matches ? 0.75 : 0.55 + 0.4 * Math.sin(now / 700 + b.phase);
+    ctx.globalAlpha = Math.max(0.15, tw);
+    ctx.fillStyle = "#dbe7ff";
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Moon
+  ctx.fillStyle = "#f4ead2";
+  ctx.beginPath(); ctx.arc(W - 92, 78, 30, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#16244a";
+  ctx.beginPath(); ctx.arc(W - 78, 68, 26, 0, Math.PI * 2); ctx.fill();
+
+  // Water
+  ctx.fillStyle = "#12264a";
+  ctx.fillRect(0, H - 44, W, 44);
+  ctx.strokeStyle = "rgba(160, 195, 255, 0.35)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 9; i++) {
+    const y = H - 34 + i * 5;
+    const off = reducedMotion.matches ? 0 : Math.sin(now / 900 + i) * 8;
+    ctx.beginPath();
+    ctx.moveTo(20 + off + (i % 3) * 40, y);
+    ctx.lineTo(150 + off + (i % 3) * 40, y);
+    ctx.moveTo(330 + off, y);
+    ctx.lineTo(500 + off, y);
+    ctx.moveTo(600 + off, y);
+    ctx.lineTo(760 + off, y);
+    ctx.stroke();
+  }
+
+  // Falling stars
+  const sway = reducedMotion.matches ? 0 : 14;
+  for (const s of stars) {
+    const drawX = s.x + Math.sin(s.phase + elapsed * 1.7) * sway;
+    drawStarShape(drawX, s.y, s.gold ? 17 : 14, s.gold ? "#ffd75e" : "#ffeec2");
+  }
+
+  // Boat: hull, mast, lantern
+  const bx = boatX, by = BOAT_Y;
+  ctx.fillStyle = "#8a5a33";
+  ctx.beginPath();
+  ctx.moveTo(bx - BOAT_HALF - 8, by);
+  ctx.lineTo(bx + BOAT_HALF + 8, by);
+  ctx.lineTo(bx + BOAT_HALF - 14, by + 30);
+  ctx.lineTo(bx - BOAT_HALF + 14, by + 30);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#a9743f";
+  ctx.fillRect(bx - BOAT_HALF - 8, by - 6, (BOAT_HALF + 8) * 2, 8);
+  ctx.strokeStyle = "#6e4525";
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(bx, by - 4); ctx.lineTo(bx, by - 52); ctx.stroke();
+  ctx.fillStyle = "#ffd75e";
+  ctx.beginPath(); ctx.arc(bx, by - 58, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 0.25;
+  ctx.beginPath(); ctx.arc(bx, by - 58, 18, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 1;
+
+  if (state !== "playing") {
+    ctx.fillStyle = "rgba(8, 13, 30, 0.55)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#f2f6ff";
+    ctx.textAlign = "center";
+    ctx.font = "700 34px system-ui, sans-serif";
+    const headline =
+      state === "ready" ? "星あつめの舟" :
+      state === "paused" ? "一時停止中" : "おしまい";
+    ctx.fillText(headline, W / 2, H / 2 - 14);
+    ctx.font = "20px system-ui, sans-serif";
+    const sub =
+      state === "ready" ? "「はじめる」を押してください" :
+      state === "paused" ? "「再開」で続きから" :
+      "得点 " + score + " 点 ／ 受け止めた星 " + caught + " 個";
+    ctx.fillText(sub, W / 2, H / 2 + 26);
+  }
+}
+
+function frame(now) {
+  rafId = null;
+  if (state !== "playing") { lastFrame = null; return; }
+  if (lastFrame === null) lastFrame = now;
+  // Clamp long gaps (tab switch, hiccup) so nothing teleports.
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+  lastFrame = now;
+  update(dt);
+  draw(now);
+  if (state === "playing") rafId = requestAnimationFrame(frame);
+}
+
+function ensureLoop() {
+  if (rafId === null && state === "playing") rafId = requestAnimationFrame(frame);
+}
+
+startBtn.addEventListener("click", start);
+pauseBtn.addEventListener("click", () => {
+  if (state === "playing") pause();
+  else if (state === "paused") resume();
+});
+
+function keyDir(code) {
+  if (code === "ArrowLeft" || code === "KeyA") return "left";
+  if (code === "ArrowRight" || code === "KeyD") return "right";
+  return null;
+}
+
+window.addEventListener("keydown", (event) => {
+  const dir = keyDir(event.code);
+  if (dir) {
+    event.preventDefault();
+    // Holding a key down only keeps it in the set; repeat adds nothing.
+    keys.add(dir);
+    return;
+  }
+  if ((event.code === "KeyP" || event.code === "Escape") && !event.repeat) {
+    if (state === "playing") pause();
+    else if (state === "paused") resume();
+  }
+});
+window.addEventListener("keyup", (event) => {
+  const dir = keyDir(event.code);
+  if (dir) keys.delete(dir);
+});
+window.addEventListener("blur", () => {
+  keys.clear();
+  if (state === "playing") pause();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && state === "playing") pause();
+});
+
+function pointerBoatX(event) {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0) return;
+  const x = ((event.clientX - rect.left) / rect.width) * W;
+  boatX = Math.min(W - BOAT_HALF, Math.max(BOAT_HALF, x));
+  if (state !== "playing") draw(0);
+}
+canvas.addEventListener("pointermove", (event) => {
+  if (state === "playing") pointerBoatX(event);
+});
+canvas.addEventListener("pointerdown", (event) => {
+  if (state === "playing") pointerBoatX(event);
+});
+
+syncHud();
+syncButtons();
+draw(0);
+</script>
+</body>
+</html>
