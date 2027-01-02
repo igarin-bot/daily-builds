@@ -87,11 +87,12 @@ const GOLD_CHANCE = 0.08;
 
 const params = new URLSearchParams(location.search);
 
-// Optional ?seconds=NN (10-120) changes the time limit; anything else
-// falls back to the default 45.
+// Optional ?seconds=NN changes the time limit, clamped to 10-120.
+// A missing or non-numeric value falls back to the default 45.
 function parseSeconds(raw) {
+  if (raw === null || raw.trim() === "") return 45;
   const n = Number(raw);
-  if (raw === null || !Number.isFinite(n)) return 45;
+  if (!Number.isFinite(n)) return 45;
   return Math.min(120, Math.max(10, Math.round(n)));
 }
 const LIMIT = parseSeconds(params.get("seconds"));
@@ -139,6 +140,7 @@ let boatX = W / 2;
 let stars = [];
 let rng = mulberry32(fixedSeed !== null ? fixedSeed : (Math.random() * 4294967296) >>> 0);
 let lastFrame = null;
+let lastNow = 0; // last draw timestamp, so paused/finished frames keep the sky's phase
 let rafId = null;
 const keys = new Set();
 
@@ -181,7 +183,7 @@ function start() {
   state = "playing";
   syncHud(); syncButtons();
   setStatus("星が落ちてきます。舟を動かして受け止めてください。");
-  draw(0);
+  draw(lastNow);
   ensureLoop();
 }
 
@@ -191,7 +193,7 @@ function pause() {
   keys.clear();
   syncButtons();
   setStatus("一時停止中です。「再開」を押すと続きから始まります。");
-  draw(0);
+  draw(lastNow);
 }
 
 function resume() {
@@ -210,7 +212,7 @@ function finish() {
   syncHud(); syncButtons();
   setStatus("おしまいです。得点は" + score + "点、受け止めた星は" + caught +
             "個、見送った星は" + missed + "個でした。");
-  draw(0);
+  draw(lastNow);
 }
 
 function update(dt) {
@@ -263,6 +265,7 @@ function drawStarShape(x, y, r, fill) {
 }
 
 function draw(now) {
+  lastNow = now;
   ctx.setTransform(2, 0, 0, 2, 0, 0);
   const sky = ctx.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0, "#0d1630");
@@ -383,6 +386,9 @@ function keyDir(code) {
 window.addEventListener("keydown", (event) => {
   const dir = keyDir(event.code);
   if (dir) {
+    // Only steer while playing; outside the game the keys keep their
+    // normal meaning (scrolling and so on).
+    if (state !== "playing") return;
     event.preventDefault();
     // Holding a key down only keeps it in the set; repeat adds nothing.
     keys.add(dir);
@@ -410,7 +416,7 @@ function pointerBoatX(event) {
   if (rect.width === 0) return;
   const x = ((event.clientX - rect.left) / rect.width) * W;
   boatX = Math.min(W - BOAT_HALF, Math.max(BOAT_HALF, x));
-  if (state !== "playing") draw(0);
+  if (state !== "playing") draw(lastNow);
 }
 canvas.addEventListener("pointermove", (event) => {
   if (state === "playing") pointerBoatX(event);
@@ -421,7 +427,7 @@ canvas.addEventListener("pointerdown", (event) => {
 
 syncHud();
 syncButtons();
-draw(0);
+draw(lastNow);
 </script>
 </body>
 </html>
